@@ -1,0 +1,137 @@
+services:
+  # --- SERVICIOS BASE ---
+  ollama:
+    image: ollama/ollama
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+
+  mysql_base:
+    image: mysql:8.0
+    container_name: mysql_base
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_DATABASE: mi_base
+      MYSQL_USER: usuario
+      MYSQL_PASSWORD: pass123
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # --- SERVICIOS KAFKA ---
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.3.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  kafka:
+    image: confluentinc/cp-kafka:7.3.0
+    container_name: kafka
+    ports:
+      - "9092:9092"
+      - "9094:9094"
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+  # --- SERVICIOS FLINK ---
+  flink-jobmanager:
+    image: flink:1.18.1-scala_2.12-java11
+    ports:
+      - "8081:8081" # Flink Web UI
+    command: >
+      bash -c "
+      apt-get update && apt-get install -y wget &&
+      mkdir -p /opt/flink/jars &&
+      wget https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.0.2-1.18/flink-sql-connector-kafka-3.0.2-1.18.jar -O /opt/flink/jars/flink-sql-connector-kafka.jar &&
+      /docker-entrypoint.sh jobmanager
+      "
+    environment:
+      - JOB_MANAGER_RPC_ADDRESS=flink-jobmanager
+
+  flink-taskmanager:
+    image: flink:1.18.1-scala_2.12-java11
+    depends_on:
+      - flink-jobmanager
+    command: >
+      bash -c "
+      apt-get update && apt-get install -y wget &&
+      mkdir -p /opt/flink/jars &&
+      wget https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.0.2-1.18/flink-sql-connector-kafka-3.0.2-1.18.jar -O /opt/flink/jars/flink-sql-connector-kafka.jar &&
+      /docker-entrypoint.sh taskmanager
+      "
+    scale: 2 
+    environment:
+      - JOB_MANAGER_RPC_ADDRESS=flink-jobmanager
+
+  # --- TUS APLICACIONES PYTHON ---
+  app: # Generador de Tráfico (llm.py)
+    build: ./app
+    container_name: app
+    depends_on:
+      - mysql_base
+      - kafka
+    volumes:
+      - ./app:/app
+      - ./preguntas:/preguntas
+    environment:
+      - KAFKA_HOST=kafka:9092
+      - OLLAMA_HOST=http://ollama:11434
+    command: ["python", "LLM.py"]
+
+  llm_worker: # Consumidor Kafka -> Ollama
+    build: ./llm_worker
+    container_name: llm_worker
+    depends_on:
+      - kafka
+      - ollama
+    environment:
+      - KAFKA_HOST=kafka:9092
+      - OLLAMA_HOST=http://ollama:11434
+    restart: unless-stopped
+    command: ["python", "llm_worker.py"]
+
+  flink_processor: # Job de PyFlink (flink_job.py)
+    build: ./flink_processor
+    depends_on:
+      - flink-jobmanager
+      - kafka
+    environment:
+      - KAFKA_HOST=kafka:9092
+      - FLINK_JOBMANAGER_HOST=flink-jobmanager
+    command: ["python3", "flink_job.py"]
+
+  db_worker: # Consumidor Kafka -> BD (db_worker.py)
+    build: ./db_worker
+    container_name: db_worker
+    depends_on:
+      - kafka
+      - mysql_base
+    environment:
+      - KAFKA_HOST=kafka:9092
+    restart: unless-stopped
+    command: ["python", "db_worker.py"]
+
+# --- VOLUMENES PERSISTENTES ---
+volumes:
+  ollama_data:
+  mysql_data:

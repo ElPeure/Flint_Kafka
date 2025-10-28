@@ -1,0 +1,50 @@
+import requests
+import pandas as pd
+import random
+from sentence_transformers import SentenceTransformer, util
+
+# ---------- Configuración ----------
+df = pd.read_csv("/preguntas/test.csv")
+print(f"Dataset cargado con {len(df)} filas.")
+
+# Modelo de embeddings
+model = SentenceTransformer("all-MiniLM-L6-v2")
+
+# Precomputar embeddings de respuestas reales
+respuestas_reales = df.iloc[:, 3].astype(str).tolist()
+embeddings_reales = model.encode(respuestas_reales, convert_to_tensor=True)
+
+resultados = []
+
+# ---------- Bucle ----------
+for i in range(10000):
+    idx = random.randint(0, len(df)-1)
+    pregunta = str(df.iloc[idx, 2])
+    respuesta_real = respuestas_reales[idx]
+    emb_real = embeddings_reales[idx]
+
+    # Llamar a Ollama
+    res = requests.post("http://host.docker.internal:11434/api/generate", json={
+      "model": "llama3",
+      "prompt": pregunta,
+      "stream": False,
+      "options": {"temperature": 0}
+    })
+
+    data = res.json()
+    respuesta = data.get('response') or data.get('text') or f"Error: {data.get('error','No response')}"
+
+    # Embedding de la respuesta modelo
+    emb_model = model.encode(respuesta, convert_to_tensor=True)
+
+    # Calcular similitud
+    score = util.cos_sim(emb_model, emb_real).item()
+
+    resultados.append((pregunta, respuesta_real, respuesta, score))
+
+    if (i+1) % 100 == 0:
+        print(f"{i+1} preguntas procesadas...")
+
+# ---------- Guardar ----------
+pd.DataFrame(resultados, columns=["pregunta", "respuesta_real", "respuesta_modelo", "similaridad"]).to_csv("resultados_10000.csv", index=False)
+print("Proceso terminado.")

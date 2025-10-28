@@ -1,0 +1,4 @@
+apache-flink==1.18.0
+sentence-transformers
+# 'torch' y 'transformers' son dependencias de sentence-transformers
+# Se instalarán automáticamente.
