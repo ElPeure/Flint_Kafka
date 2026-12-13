@@ -1,41 +1,33 @@
-## Tarea 2: Sistema de la tarea 1 complementado con flink y kafka + cambio de arquitectura
+# Pipeline de preguntas a un LLM con Kafka y Apache Flink (PyFlink)
 
-Este documento describe los pasos necesarios para la correcta configuración y ejecución del proyecto de Sistemas Distribuidos, asegurando que todos los componentes, incluido el modelo de lenguaje (LLM) `phi3`, estén listos.
+Versión de la tarea 2 de Sistemas Distribuidos (UDP) en la que la validación de respuestas corre como un job de **Apache Flink** con PyFlink, en vez de un consumidor de Kafka normal.
 
----
+## Flujo
 
-## Requisitos y Preparación
+1. `app` lee preguntas del dataset de Yahoo! Answers y las publica en `topic_preguntas_nuevas`.
+2. `llm_worker` las consume y le pide la respuesta a `phi3` en Ollama.
+3. El job de Flink (`flink_job.py`) lee desde `topic_respuestas_llm_exitosas` y calcula la similitud coseno entre la respuesta del LLM y la del dataset (`all-MiniLM-L6-v2`).
+   - Si el score es mayor o igual a 0.4, manda el resultado a `topic_resultados_validados`.
+   - Si es menor, la pregunta vuelve a `topic_preguntas_nuevas`, lo que arma un ciclo de reintento.
+4. `db_worker` consume los resultados validados y los guarda en MySQL.
 
-Para ejecutar este proyecto sin fallos, es imprescindible cumplir con los siguientes requisitos previos:
+## Tecnologías
 
-### 1. Instalación de Docker
+Python, Apache Flink 1.18 (PyFlink, KafkaSource/KafkaSink), Apache Kafka + Zookeeper, Docker Compose, Ollama (phi3), MySQL 8, sentence-transformers.
 
-Asegúrate de tener **Docker Desktop** instalado y en ejecución en tu sistema operativo (Docker para Windows, macOS o Linux).
+## Cómo correrlo
 
-### 2. Instalación del Modelo de Lenguaje (Ollama)
+```bash
+docker compose up -d
+```
 
-El proyecto depende del modelo **`phi3`** dentro del contenedor de Ollama. Si el modelo no está ya instalado, sigue estos pasos:
+La primera vez hay que descargar el modelo en el contenedor de Ollama:
 
-1.  **Verificar el servicio:** Asegúrate de que el contenedor de Ollama esté encendido y en ejecución.
-2.  **Acceder al Contenedor:** Utiliza el siguiente comando para ingresar a la terminal del contenedor:
+```bash
+docker exec -it ollama bash
+ollama pull phi3
+```
 
-    ```bash
-    docker exec -it ollama bash
-    ```
+El archivo `Planificacion.txt` tiene las notas que usé para diseñar el sistema.
 
-3.  **Descargar el Modelo:** Dentro de la terminal del contenedor, descarga el modelo `phi3`:
-
-    ```bash
-    ollama pull phi3
-    ```
-
-4.  **Verificación (Opcional):** Confirma que el modelo se haya instalado correctamente:
-
-    ```bash
-    ollama list
-    ```
-
----
-
-- Una vez completados los pasos de configuración y asegurado el espacio de almacenamiento, el programa puede ser ejecutado sin riesgo de fallos por dependencias.
-- El presente informe pero sin la carpeta preguntas, en la cual se encuentra el dataset
+Hay otra versión hecha con microservicios en Flask: [pipeline-llm-kafka-microservicios](https://github.com/ElPeure/pipeline-llm-kafka-microservicios).
